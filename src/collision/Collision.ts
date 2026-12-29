@@ -4,6 +4,7 @@ import type { Train } from '../train/Train';
 import {
   carCentre, DOOR_Z, EDGE_X, FAR_X, INNER_X, nearestDoor, THRESHOLD_X,
 } from '../world/layout';
+import { crossing, TRAIN_SEATS, type Obstacle } from '../world/obstacles';
 
 /** A circle on the floor plane. Players and passengers are both bodies. */
 export interface Body {
@@ -76,8 +77,62 @@ export function separate(
   return true;
 }
 
-/** Keep a body out of walls, the tracks and the train's side. */
-export function resolveStatic(b: Body, train: Train): void {
+/** Push a body out of a box, towards the nearest side. */
+function pushOut(b: Body, o: Obstacle): void {
+  const dx = b.x - o.x;
+  const dz = b.z - o.z;
+  const ex = o.hx + b.radius - Math.abs(dx);
+  const ez = o.hz + b.radius - Math.abs(dz);
+  if (ex <= 0 || ez <= 0) return;
+  const cx = Math.abs(dx) - o.hx;
+  const cz = Math.abs(dz) - o.hz;
+  if (cx > 0 && cz > 0) {
+    // Round the corner.
+    const d = Math.hypot(cx, cz);
+    if (d >= b.radius) return;
+    const k = (b.radius - d) / d;
+    b.x += Math.sign(dx) * cx * k;
+    b.z += Math.sign(dz) * cz * k;
+  } else if (ex < ez) b.x += dx < 0 ? -ex : ex;
+  else b.z += dz < 0 ? -ez : ez;
+}
+
+/** Can a body of radius `r` move in a straight line between two points? People do not count. */
+export function clearLine(
+  x0: number, z0: number, x1: number, z1: number, r: number,
+  train: Train, obstacles: readonly Obstacle[], ignore?: Obstacle,
+): boolean {
+  const aboard0 = x0 >= THRESHOLD_X;
+  const aboard1 = x1 >= THRESHOLD_X;
+  if (aboard0 && aboard1) {
+    if (carCentre(z0) !== carCentre(z1)) return false;
+  } else if (aboard0 !== aboard1 || Math.max(x0, x1) > EDGE_X - r + 0.02) {
+    // Every part of the line inside the train's wall must lie within one open doorway.
+    if (!train.passable) return false;
+    const door = DOOR_Z[nearestDoor((z0 + z1) / 2)]!;
+    const room = HALF_DOOR * train.openness - r + 0.02;
+    const lo = EDGE_X - r;
+    const hi = INNER_X + r;
+    for (const x of [clamp(x0, lo, hi), clamp(x1, lo, hi)]) {
+      const z = Math.abs(x1 - x0) < 1e-6 ? z0 : z0 + ((x - x0) / (x1 - x0)) * (z1 - z0);
+      if (Math.abs(z - door) > room) return false;
+    }
+  }
+  const length = Math.hypot(x1 - x0, z1 - z0);
+  if (length < 1e-6) return true;
+  const dx = (x1 - x0) / length;
+  const dz = (z1 - z0) / length;
+  const hits = (o: Obstacle): boolean => {
+    if (o === ignore) return false;
+    const c = crossing(o, x0, z0, dx, dz, r - 0.02);
+    return c !== null && c.exit > 0 && c.enter < length;
+  };
+  return !obstacles.some(hits) && !((aboard0 || aboard1) && TRAIN_SEATS.some(hits));
+}
+
+/** Keep a body out of obstacles, walls, the tracks and the train's side. */
+export function resolveStatic(b: Body, train: Train, obstacles: readonly Obstacle[] = [], ignore?: Obstacle | null): void {
+  for (const o of b.x > THRESHOLD_X ? TRAIN_SEATS : obstacles) if (o !== ignore) pushOut(b, o);
   const r = b.radius;
 
   if (b.x > EDGE_X - r) {

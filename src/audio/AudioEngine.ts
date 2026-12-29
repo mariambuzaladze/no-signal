@@ -12,6 +12,7 @@ export class AudioEngine {
   private squeal!: GainNode;
   private squealTone!: OscillatorNode;
   private murmur!: GainNode;
+  private nextBeat = 0;
 
   /** Must first be called from a click, tap or key press. */
   resume(): void {
@@ -72,8 +73,8 @@ export class AudioEngine {
     return { gain, filter };
   }
 
-  /** Continuous sounds that follow the train and the press of the crowd. */
-  update(train: Train, crowding: number): void {
+  /** Continuous sounds that follow the train, the press of the crowd, and how close he is (0..1). */
+  update(train: Train, crowding: number, danger: number): void {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     const near = clamp(1 - Math.abs(train.offset) / 150, 0, 1);
@@ -84,6 +85,12 @@ export class AudioEngine {
     this.squeal.gain.setTargetAtTime(braking ? 0.012 : 0, now, 0.15);
     this.squealTone.frequency.setTargetAtTime(1500 + train.speed * 160, now, 0.1);
     this.murmur.gain.setTargetAtTime(0.035 + crowding * 0.05, now, 0.3);
+    // A pulse that quickens as he closes in.
+    if (danger > 0 && now >= this.nextBeat) {
+      this.tone(74, 44, 0.18 + danger * 0.5, 0.13);
+      this.tone(64, 40, 0.12 + danger * 0.35, 0.13, 0.15);
+      this.nextBeat = now + 1.05 - danger * 0.6;
+    }
   }
 
   private burst(type: BiquadFilterType, freq: number, level: number, length: number, delay = 0): void {
@@ -124,7 +131,30 @@ export class AudioEngine {
     this.burst('lowpass', sprint ? 900 : 620, sprint ? 0.16 : 0.09, 0.07);
   }
 
-  shove(hits: number): void {
+  /** The inspector's whistle. */
+  whistle(): void {
+    for (const [at, len] of [[0, 0.16], [0.22, 0.5]] as const) {
+      this.tone(2350, 2250, 0.12, len, at, 'square');
+      this.tone(2480, 2380, 0.1, len, at, 'triangle');
+    }
+  }
+
+  vault(): void {
+    this.burst('bandpass', 700, 0.2, 0.22);
+    this.burst('lowpass', 420, 0.5, 0.12, 0.3);
+  }
+
+  grab(): void {
+    this.burst('lowpass', 600, 0.8, 0.12);
+    this.tone(180, 90, 0.5, 0.22);
+  }
+
+  escape(): void {
+    this.burst('highpass', 1500, 0.3, 0.25);
+    this.grunt(0.05);
+  }
+
+  barge(hits: number): void {
     this.burst('bandpass', 1300, 0.2, 0.16);
     if (hits === 0) return;
     this.tone(150, 48, 0.75, 0.2);

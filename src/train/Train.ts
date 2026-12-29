@@ -14,6 +14,7 @@ for (const p of ORDER) {
 export const DOORS_SEALED_AT =
   START['doorsClosing']! + T.phases.doorsClosing * (1 - T.minPassableOpenness);
 export const RUN_LENGTH = acc;
+const DOORS_PASSABLE_AT = START['doorsOpening']! + T.phases.doorsOpening * T.minPassableOpenness;
 
 /** Train timeline. Everything is a pure function of elapsed time, so it cannot drift. */
 export class Train {
@@ -85,6 +86,11 @@ export class Train {
   /** Varketili is the terminus: the train comes in empty, so boarding starts with the doors. */
   get boardingAllowed(): boolean {
     return this.passable;
+  }
+
+  /** Until people can walk in. */
+  get secondsUntilOpen(): number {
+    return Math.max(0, DOORS_PASSABLE_AT - this.time);
   }
 
   get secondsUntilSealed(): number {

@@ -4,6 +4,9 @@ import type { Controls } from './Controls';
 export interface ShellActions {
   pause(): void;
   restart(): void;
+  toggleView(): void;
+  /** Number keys 1 to 3. */
+  chooseArrangement(index: number): void;
   isPlaying(): boolean;
 }
 
@@ -62,6 +65,7 @@ export class DesktopInput {
 
   private onKey = (e: KeyboardEvent): void => {
     if (e.code === 'KeyR' && !e.repeat && !e.ctrlKey && !e.metaKey) this.shell.restart();
+    if (/^Digit[1-3]$/.test(e.code) && !e.repeat && !e.ctrlKey && !e.metaKey) this.shell.chooseArrangement(Number(e.code[5]) - 1);
     if (!this.shell.isPlaying()) return;
     if (e.code === 'Escape') {
       this.shell.pause();
@@ -70,8 +74,8 @@ export class DesktopInput {
     if (e.ctrlKey || e.metaKey) return;
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
     if (!e.repeat) {
-      if (e.code === 'Space') this.controls.pressShove();
-      if (e.code === 'KeyE') this.controls.pressInteract();
+      if (e.code === 'Space') this.controls.pressAction();
+      if (e.code === 'KeyV') this.shell.toggleView();
     }
     this.keys.add(e.code);
     this.sync();

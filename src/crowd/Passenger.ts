@@ -15,6 +15,11 @@ export class Passenger implements Body {
   goalX: number;
   goalZ: number;
   goalSpeed = 0;
+  /** Where a bystander stands. */
+  homeX: number;
+  homeZ: number;
+  /** Stays at home whatever the usual behaviour is. */
+  standStill = false;
   /** Heading to turn to when standing still. */
   restHeading = Math.PI / 2;
   heading = Math.PI / 2;
@@ -36,12 +41,14 @@ export class Passenger implements Body {
   /** Hesitation before acting. */
   delay = 0;
 
-  /** Seconds left off balance after a shove. */
+  /** Seconds left off balance after being barged. */
   stagger = 0;
   staggerX = 0;
   staggerZ = 0;
-  /** Seconds left giving way to the player. */
-  yielding = 0;
+  /** Seconds left of stepping back into the path someone barged along, and where that is. */
+  closing = 0;
+  closeX = 0;
+  closeZ = 0;
 
   stride = 0;
   pace = 0;
@@ -59,8 +66,8 @@ export class Passenger implements Body {
     readonly mass: number,
     readonly maxSpeed: number,
   ) {
-    this.prevX = this.goalX = x;
-    this.prevZ = this.goalZ = z;
+    this.prevX = this.goalX = this.homeX = x;
+    this.prevZ = this.goalZ = this.homeZ = z;
     this.invMass = 1 / mass;
   }
 

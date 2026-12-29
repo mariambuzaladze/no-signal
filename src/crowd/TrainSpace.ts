@@ -16,8 +16,11 @@ export class TrainSpace {
       const slots: Slot[] = [];
       for (let ix = 0; ix < 4; ix++) {
         for (let iz = -4; iz <= 4; iz++) {
-          // Beside the doors people can stand by the walls; further along, benches are in the way.
-          const margin = Math.abs(iz) < 2 ? 0.36 : 0.78;
+          // Beside the doors people can stand by the walls; further along, they stand against the
+          // seats and leave the middle of the aisle passable.
+          const byDoor = Math.abs(iz) < 2;
+          if (!byDoor && (ix === 1 || ix === 2)) continue;
+          const margin = byDoor ? 0.36 : 0.66;
           slots.push({
             x: INNER_X + margin + (ix / 3) * (FAR_X - INNER_X - margin * 2) + rng.range(-0.05, 0.05),
             z: doorZ + iz * 0.62 + rng.range(-0.06, 0.06),

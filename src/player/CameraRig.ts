@@ -2,15 +2,26 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { clamp, damp, lerp } from '../core/math';
 import { PartBuilder } from '../world/geometry';
-import { ESCALATOR_HEAD, VESTIBULE_Y } from '../world/layout';
+import { ESCALATOR_HEAD, vaultY, VESTIBULE_Y } from '../world/layout';
+import type { Inspector } from '../inspector/Inspector';
 import type { Player } from './Player';
 
 const C = CONFIG.camera;
 
-/** First-person camera with bob, lunge kick, crowd jostle, and the arms used for shoving. */
+export type View = 'third' | 'first';
+
+/**
+ * Two cameras in one. Third person: a raised boom behind the player. First person: bob, lunge
+ * kick, crowd jostle, and the arms used for barging.
+ */
 export class CameraRig {
   readonly camera = new THREE.PerspectiveCamera(C.fov, 1, C.near, C.far);
   private readonly arms = new THREE.Group();
+  view: View = 'third';
+  private readonly focus = new THREE.Vector3();
+  private zoom = 1;
+  /** Jump straight to the player on the next frame. */
+  private fresh = true;
   private baseFov: number = C.fov;
   private kick = 0;
   private reach = 0;
@@ -63,9 +74,15 @@ export class CameraRig {
 
   reset(): void {
     this.kick = this.reach = this.shake = this.bobAmount = 0;
+    this.fresh = true;
   }
 
-  onShove(hits: number): void {
+  toggleView(): void {
+    this.view = this.view === 'third' ? 'first' : 'third';
+    this.reset();
+  }
+
+  onBarge(hits: number): void {
     this.kick = 1;
     this.reach = 1;
     this.shake = Math.min(1, 0.25 + hits * 0.22);
@@ -73,9 +90,11 @@ export class CameraRig {
 
   /** Fixed shots behind the title: the way in, then the platform. */
   title(time: number): void {
+    this.arms.visible = false;
     const shot = this.motion < 1 ? 0 : Math.floor(time / 9) % 2;
     const t = ((time % 9) / 9) * this.motion;
     const cam = this.camera;
+    this.setFov(this.baseFov, 1);
     if (shot === 0) {
       cam.position.set(1.2 - t * 0.5, VESTIBULE_Y + 1.75, ESCALATOR_HEAD - 10.2 + t * 1.1);
       cam.rotation.set(-0.09, Math.PI + 0.1, 0);
@@ -90,33 +109,80 @@ export class CameraRig {
     }
   }
 
-  update(dt: number, player: Player, alpha: number, offsetZ: number, time: number): void {
-    const cam = this.camera;
-    const m = this.motion;
-    const pressed = Math.min(1, player.pressedBy / 3);
+  /** What the camera looks at in third person; also used to clear the view towards it. */
+  readonly target = new THREE.Vector3();
+
+  update(dt: number, player: Player, inspector: Inspector, alpha: number, offsetZ: number, time: number): void {
     this.kick *= Math.exp(-7 * dt);
     this.reach = Math.max(0, this.reach - dt / 0.42);
-    this.shake = Math.max(pressed * 0.22, this.shake * Math.exp(-8 * dt));
+    this.shake = Math.max(Math.min(1, player.pressedBy / 3) * 0.22, this.shake * Math.exp(-8 * dt));
+    const x = lerp(player.prevX, player.x, alpha);
+    const z = lerp(player.prevZ, player.z, alpha) + offsetZ;
+    if (this.view === 'third') this.follow(dt, player, inspector, x, z);
+    else this.firstPerson(dt, player, x, z, time);
+  }
 
+  private setFov(fov: number, dt: number): void {
+    const cam = this.camera;
+    if (Math.abs(fov - cam.fov) < 0.02) return;
+    cam.fov += (fov - cam.fov) * damp(18, dt);
+    cam.updateProjectionMatrix();
+  }
+
+  /** Raised and behind. No bob or shake: only the followed point and the boom are eased. */
+  private follow(dt: number, player: Player, inspector: Inspector, x: number, z: number): void {
+    this.arms.visible = false;
+    const T = C.third;
+    const cam = this.camera;
+    const portrait = clamp((1.2 - cam.aspect) / 0.6, 0, 1);
+    const height = lerp(T.landscape.height, T.portrait.height, portrait);
+    const behind = lerp(T.landscape.behind, T.portrait.behind, portrait);
+
+    const k = this.fresh ? 1 : damp(T.followRate, dt);
+    this.focus.x += (x - this.focus.x) * k;
+    this.focus.z += (z - this.focus.z) * k;
+
+    // Pull back while he is close behind, so both fit.
+    const gap = Math.hypot(inspector.x - player.x, inspector.z - player.z);
+    const wanted = lerp(T.chaseZoom, 1, clamp((gap - 2) / (T.chaseZoomRange - 2), 0, 1));
+    this.zoom += (wanted - this.zoom) * (this.fresh ? 1 : damp(T.zoomRate, dt));
+    this.fresh = false;
+
+    const elevation = clamp(Math.atan2(height, behind) - player.pitch * T.pitchScale, T.minElevation, T.maxElevation);
+    const boom = Math.hypot(height, behind) * this.zoom;
+    const back = Math.cos(elevation) * boom;
+    const L = CONFIG.layout;
+    const wall = L.platformHalfWidth + L.trackWidth - T.margin;
+    const end = L.platformHalfLength - T.margin;
+    // Slide along walls and under the vault instead of passing through them.
+    const cx = clamp(this.focus.x - player.forwardX * back, -wall, wall);
+    const cz = clamp(this.focus.z - player.forwardZ * back, -end, end);
+    const cy = Math.min(Math.sin(elevation) * boom, vaultY(cx) - T.margin);
+    cam.position.set(cx, cy, cz);
+
+    const ahead = lerp(T.landscape.ahead, T.portrait.ahead, portrait);
+    this.target.set(this.focus.x, 1, this.focus.z);
+    cam.lookAt(this.focus.x + player.forwardX * ahead, 0.9, this.focus.z + player.forwardZ * ahead);
+    this.setFov(lerp(T.landscape.fov, T.portrait.fov, portrait), dt);
+  }
+
+  private firstPerson(dt: number, player: Player, x: number, z: number, time: number): void {
+    const cam = this.camera;
+    const m = this.motion;
     this.bobAmount += (clamp(player.speed / CONFIG.player.walkSpeed, 0, 1.4) - this.bobAmount) * damp(8, dt);
     const phase = player.walked * 3.9;
-    const bob = C.bob * this.bobAmount * m;
+    const bob = player.lift > 0 ? 0 : C.bob * this.bobAmount * m;
     const sway = Math.cos(phase / 2) * bob * 0.6;
     const jx = Math.sin(time * 41) * 0.012 * this.shake * m;
     const jy = Math.sin(time * 53 + 1) * 0.012 * this.shake * m;
-
     cam.position.set(
-      lerp(player.prevX, player.x, alpha) + Math.cos(player.yaw) * (sway + jx),
-      CONFIG.player.eyeHeight + Math.sin(phase) * bob + jy,
-      lerp(player.prevZ, player.z, alpha) - Math.sin(player.yaw) * (sway + jx) + offsetZ,
+      x + Math.cos(player.yaw) * (sway + jx),
+      CONFIG.player.eyeHeight + player.lift + Math.sin(phase) * bob + jy,
+      z - Math.sin(player.yaw) * (sway + jx),
     );
+    this.target.copy(cam.position);
     cam.rotation.set(player.pitch - this.kick * 0.035 * m, player.yaw, jx * 0.9 + sway * 0.25);
-
-    const fov = this.baseFov + ((player.sprinting ? C.sprintFovKick * this.bobAmount * 0.7 : 0) + C.shoveFovKick * this.kick) * m;
-    if (Math.abs(fov - cam.fov) > 0.02) {
-      cam.fov += (fov - cam.fov) * damp(18, dt);
-      cam.updateProjectionMatrix();
-    }
+    this.setFov(this.baseFov + ((player.sprinting ? C.sprintFovKick * this.bobAmount * 0.7 : 0) + C.shoveFovKick * this.kick) * m, dt);
 
     // Arms: snap out, hold for a beat, drop away.
     const t = 1 - this.reach;

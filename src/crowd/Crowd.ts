@@ -2,10 +2,13 @@ import type { Pair } from '../collision/Collision';
 import { CONFIG } from '../config';
 import { clamp, damp, lerpAngle, type Rng } from '../core/math';
 import type { Player } from '../player/Player';
+import type { Runner } from '../player/Runner';
 import type { Train } from '../train/Train';
 import { DOOR_COUNT, DOOR_Z, EDGE_X, ESCALATOR_FOOT, THRESHOLD_X } from '../world/layout';
+import { crossing, type Obstacle } from '../world/obstacles';
 import { dress, pickArchetype } from './archetypes';
-import { boarder, latecomer, wanderer, type Behaviour, type CrowdContext } from './behaviours';
+import type { Arrangement } from './arrangements';
+import { boarder, bystander, latecomer, type Behaviour, type CrowdContext } from './behaviours';
 import { Passenger } from './Passenger';
 import { TrainSpace } from './TrainSpace';
 
@@ -22,14 +25,14 @@ export class Crowd {
   private readonly space = new TrainSpace();
   private rng!: Rng;
 
-  reset(rng: Rng): void {
+  reset(rng: Rng, layout: Arrangement): void {
     this.rng = rng;
     this.space.reset(rng);
     this.passengers = [];
 
     for (let door = 0; door < DOOR_COUNT; door++) {
       const doorZ = DOOR_Z[door]!;
-      for (let i = 0; i < C.boardersPerDoor[door]!; i++) {
+      for (let i = 0; i < layout.boardersPerDoor[door]!; i++) {
         const [back, side] = WAIT_SPOTS[i % WAIT_SPOTS.length]!;
         const waitBack = back + rng.range(-0.08, 0.12);
         const waitSide = side + rng.range(-0.12, 0.12);
@@ -37,7 +40,7 @@ export class Crowd {
         const p = this.spawn(
           boarder,
           EDGE_X - waitBack - rng.range(0, 0.5),
-          doorZ + waitSide + rng.range(-0.7, 0.7),
+          doorZ + waitSide + rng.range(-0.5, 0.5),
           door,
         );
         p.waitBack = waitBack;
@@ -49,9 +52,9 @@ export class Crowd {
     }
     // Spaced out along the two escalators that run down.
     const E = CONFIG.layout.escalator;
-    for (let i = 0; i < C.latecomers; i++) {
+    for (let i = 0; i < layout.latecomers; i++) {
       const laneX = E.lanes[i % 2]!;
-      const z = ESCALATOR_FOOT - 1 - (i / C.latecomers) * (E.run - 2.5) - rng.range(0, 0.4);
+      const z = ESCALATOR_FOOT - 1 - (i / layout.latecomers) * (E.run - 2.5) - rng.range(0, 0.4);
       const p = this.spawn(latecomer, laneX, z, Math.floor(rng.range(0, C.latecomerDoors)));
       p.laneX = laneX;
       p.riding = true;
@@ -60,8 +63,9 @@ export class Crowd {
       p.waitSide = rng.range(-1.3, 1.3);
       p.patience = rng.range(...C.retargetAfter);
     }
-    for (let i = 0; i < C.wanderers; i++) {
-      this.spawn(wanderer, rng.range(-3, 2), rng.range(-24, 26), 0);
+    for (const [x, z] of layout.bystanders) {
+      const p = this.spawn(bystander, x + rng.range(-0.08, 0.08), z + rng.range(-0.08, 0.08), 0);
+      p.restHeading = p.heading = rng.range(-Math.PI, Math.PI);
     }
   }
 
@@ -80,18 +84,39 @@ export class Crowd {
   }
 
   /** Behaviours, steering and tentative movement. `pairs` are neighbours from the last step. */
-  move(dt: number, train: Train, player: Player, pairs: readonly Pair<Passenger | Player>[], pairCount: number): void {
+  move(
+    dt: number, train: Train, runners: readonly Runner[], obstacles: readonly Obstacle[],
+    pairs: readonly Pair<Passenger | Runner>[], pairCount: number,
+  ): void {
     const ctx: CrowdContext = { train, space: this.space, rng: this.rng };
     for (const p of this.passengers) {
       p.steerX = p.steerZ = 0;
-      if (p.active) p.behaviour.update(p, ctx, dt);
+      if (!p.active) continue;
+      if (p.standStill) bystander.update(p, ctx, dt);
+      else p.behaviour.update(p, ctx, dt);
+      if (p.x < THRESHOLD_X) this.walkAround(p, obstacles);
     }
     for (let i = 0; i < pairCount; i++) {
       const { a, b } = pairs[i]!;
       if (a instanceof Passenger) this.avoid(a, b);
       if (b instanceof Passenger) this.avoid(b, a);
     }
-    for (const p of this.passengers) if (p.active) this.integrate(p, dt, player);
+    for (const p of this.passengers) if (p.active) this.integrate(p, dt, runners);
+  }
+
+  /** Bend the path of someone walking towards an obstacle, so they do not press against it. */
+  private walkAround(p: Passenger, obstacles: readonly Obstacle[]): void {
+    const gx = p.goalX - p.x;
+    const gz = p.goalZ - p.z;
+    const far = Math.hypot(gx, gz);
+    if (far < 0.4) return;
+    for (const o of obstacles) {
+      const c = crossing(o, p.x, p.z, gx / far, gz / far, p.radius + 0.05);
+      if (!c || c.exit < 0 || c.enter > 1.2 || c.enter > far) continue;
+      const side = (gx * (o.z - p.z) - gz * (o.x - p.x)) > 0 ? 1 : -1;
+      p.steerX += (gz / far) * side * 1.4;
+      p.steerZ -= (gx / far) * side * 1.4;
+    }
   }
 
   /** Sidestep someone in the way, before touching them. */
@@ -113,7 +138,7 @@ export class Crowd {
     p.steerZ -= hx * k;
   }
 
-  private integrate(p: Passenger, dt: number, player: Player): void {
+  private integrate(p: Passenger, dt: number, runners: readonly Runner[]): void {
     p.prevX = p.x;
     p.prevZ = p.z;
 
@@ -124,26 +149,23 @@ export class Crowd {
       p.vz *= f;
       p.invMass = 1 / p.mass;
     } else {
-      let wx = p.goalX - p.x;
-      let wz = p.goalZ - p.z;
+      // After being barged: back into the path first, then home.
+      const closing = p.closing > 0;
+      if (closing) p.closing -= dt;
+      let wx = (closing ? p.closeX : p.goalX) - p.x;
+      let wz = (closing ? p.closeZ : p.goalZ) - p.z;
       const dist = Math.hypot(wx, wz);
-      const speed = dist < 0.1 ? 0 : Math.min(p.goalSpeed, dist * 2.5);
+      const speed = dist < 0.1 ? 0 : Math.min(closing ? CONFIG.player.barge.closeSpeed : p.goalSpeed, dist * 2.5);
       const k = dist > 1e-4 ? speed / dist : 0;
       wx = wx * k + p.steerX * speed;
       wz = wz * k + p.steerZ * speed;
-
-      if (p.yielding > 0) {
-        // Clear the line the player is looking along.
-        p.yielding -= dt;
-        const rx = p.x - player.x;
-        const rz = p.z - player.z;
-        const side = player.forwardX * rz - player.forwardZ * rx > 0 ? 1 : -1;
-        const fade = clamp(1.8 - Math.hypot(rx, rz), 0, 1) * 1.7;
-        wx = -player.forwardZ * side * fade;
-        wz = player.forwardX * side * fade;
+      const dodge = closing ? 0 : this.flinch(p, runners);
+      if (dodge !== 0) {
+        wx += this.dodgeX * dodge;
+        wz += this.dodgeZ * dodge;
       }
 
-      const top = Math.max(p.maxSpeed, 1.2);
+      const top = Math.max(p.maxSpeed, closing ? CONFIG.player.barge.closeSpeed : 1.2);
       const len = Math.hypot(wx, wz);
       if (len > top) {
         wx *= top / len;
@@ -152,11 +174,42 @@ export class Crowd {
       const a = damp(C.acceleration, dt);
       p.vx += (wx - p.vx) * a;
       p.vz += (wz - p.vz) * a;
-      const standing = speed < 0.3 && p.yielding <= 0;
+      const standing = speed < 0.3 && dodge === 0;
       p.invMass = 1 / (p.mass * (p.surging ? C.surge : 1) * (standing ? C.bracedMassFactor : 1));
     }
     p.x += p.vx * dt;
     p.z += p.vz * dt;
+  }
+
+  private dodgeX = 0;
+  private dodgeZ = 0;
+  /**
+   * Quick people step out of the line of anyone running at them, and everybody gives way once
+   * someone has been squeezing against them for a while, so nobody is trapped for good.
+   * Returns the speed, 0 if they stay.
+   */
+  private flinch(p: Passenger, runners: readonly Runner[]): number {
+    const F = C.flinch;
+    for (const r of runners) {
+      if (!r.active) continue;
+      const rx = p.x - r.x;
+      const rz = p.z - r.z;
+      const d = Math.hypot(rx, rz);
+      if (r.squeeze > F.pressedAt && d < p.radius + r.radius + 0.15 && r.isAhead(p.x, p.z)) {
+        this.dodgeX = rx / (d || 1);
+        this.dodgeZ = rz / (d || 1);
+        return F.pressedSpeed;
+      }
+      if (p.maxSpeed < F.minMaxSpeed || r.speed < F.runnerSpeed) continue;
+      const fx = r.vx / r.speed;
+      const fz = r.vz / r.speed;
+      if (d > F.range || rx * fx + rz * fz < d * 0.7) continue;
+      const side = fx * rz - fz * rx > 0 ? 1 : -1;
+      this.dodgeX = -fz * side;
+      this.dodgeZ = fx * side;
+      return F.speed;
+    }
+    return 0;
   }
 
   /** After collisions: derive real velocity and animation state. */
@@ -179,62 +232,64 @@ export class Crowd {
     }
   }
 
-  /** Knock people out of a cone in front of the player: mostly sideways, to open a gap. */
-  shove(player: Player): Passenger[] {
-    const S = CONFIG.player.shove;
-    const fx = player.forwardX;
-    const fz = player.forwardZ;
+  /**
+   * Knock people sideways out of the player's path. Once they regain balance they step back into
+   * it, so whoever follows finds the gap closing.
+   */
+  barge(player: Player): Passenger[] {
+    const B = CONFIG.player.barge;
+    const fx = player.dirX;
+    const fz = player.dirZ;
     const hit: Passenger[] = [];
     for (const p of this.passengers) {
       if (!p.active) continue;
-      // The train's side shields people unless both are on the same side or in line.
       const rx = p.x - player.x;
       const rz = p.z - player.z;
       const d = Math.hypot(rx, rz);
-      if (d > S.range) continue;
-      const ahead = d > 1e-4 ? (rx * fx + rz * fz) / d : 1;
-      if (ahead < S.coneCos) continue;
-      if (p.x >= THRESHOLD_X !== player.x >= THRESHOLD_X && !this.inDoorway(player.z)) continue;
+      if (d > B.reach) continue;
+      const along = rx * fx + rz * fz;
+      if (d > 1e-4 && along / d < B.coneCos) continue;
+      if (this.shielded(p, player)) continue;
 
       const lateral = fx * rz - fz * rx;
       const side = lateral >= 0 ? 1 : -1;
-      let kx = -fz * side * 0.85 + fx * 0.5;
-      let kz = fx * side * 0.85 + fz * 0.5;
+      let kx = -fz * side * 0.9 + fx * 0.35;
+      let kz = fx * side * 0.9 + fz * 0.35;
       const n = Math.hypot(kx, kz);
       kx /= n;
       kz /= n;
-      const falloff = 1 - 0.45 * (d / S.range);
-      const power = S.impulse * falloff * clamp(72 / p.mass, 0.6, 1.35);
+      const power = B.impulse * (1 - 0.35 * (d / B.reach)) * clamp(72 / p.mass, 0.65, 1.3);
       p.vx += kx * power;
       p.vz += kz * power;
-      p.stagger = S.stagger * (0.8 + 0.4 * falloff);
+      p.stagger = B.stagger;
       p.staggerX = kx;
       p.staggerZ = kz;
-      p.yielding = 0.5;
+      p.closing = B.closeTime;
+      // A little to their own side of the line, so two people do not fight for one spot.
+      p.closeX = player.x + fx * along - fz * side * 0.2;
+      p.closeZ = player.z + fz * along + fx * side * 0.2;
       p.heading = Math.atan2(-rx, -rz);
       hit.push(p);
     }
     return hit;
   }
 
-  private inDoorway(z: number): boolean {
-    return DOOR_Z.some((d) => Math.abs(d - z) < CONFIG.train.doorWidth / 2 + 0.3);
+  /** The train's side shields people unless both are on the same side or in line with a door. */
+  private shielded(p: Passenger, player: Player): boolean {
+    if (p.x >= THRESHOLD_X === player.x >= THRESHOLD_X) return false;
+    return !DOOR_Z.some((d) => Math.abs(d - player.z) < CONFIG.train.doorWidth / 2 + 0.3);
   }
 
-  /** The person directly in front, if the player could ask them to move. */
-  blocker(player: Player): Passenger | null {
-    const E = CONFIG.player.excuse;
-    let best: Passenger | null = null;
-    let bestD: number = E.range;
-    for (const p of this.passengers) {
-      if (!p.active || p.stagger > 0 || p.yielding > 0) continue;
+  /** Is someone close enough, and enough in the way, to be worth barging? */
+  inTheWay(player: Player): boolean {
+    const B = CONFIG.player.barge;
+    return this.passengers.some((p) => {
+      if (!p.active || p.stagger > 0) return false;
       const rx = p.x - player.x;
       const rz = p.z - player.z;
-      const d = Math.hypot(rx, rz);
-      if (d >= bestD || (rx * player.forwardX + rz * player.forwardZ) / d < E.coneCos) continue;
-      best = p;
-      bestD = d;
-    }
-    return best;
+      const along = rx * player.dirX + rz * player.dirZ;
+      const aside = Math.abs(rx * player.dirZ - rz * player.dirX);
+      return along > 0 && Math.hypot(rx, rz) < B.range && aside < p.radius + player.radius && !this.shielded(p, player);
+    });
   }
 }
