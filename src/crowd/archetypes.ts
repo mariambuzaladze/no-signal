@@ -43,7 +43,7 @@ export function pickArchetype(rng: Rng): Archetype {
 
 export type Outfit = 'jacket' | 'puffer' | 'coat';
 export type Hair = 'short' | 'long' | 'bun' | 'thin';
-export type Headwear = 'none' | 'beanie' | 'flatcap' | 'headscarf';
+export type Headwear = 'none' | 'cap' | 'beanie' | 'flatcap' | 'headscarf';
 export type Bag = 'none' | 'backpack' | 'tote';
 
 export interface Appearance {
@@ -61,6 +61,8 @@ export interface Appearance {
   bag: Bag;
   scarf: boolean;
   phone: boolean;
+  /** Hi-vis waistcoat, worn by the inspector only. */
+  vest: boolean;
 }
 
 const SKIN = [0xe2b697, 0xd6a583, 0xcb9672, 0xebc5a9, 0xbd8864];
@@ -94,5 +96,16 @@ export function dress(a: Archetype, radius: number, rng: Rng): Appearance {
     bag: rng.next() < a.bag ? (a.id === 'student' || rng.next() < 0.35 ? 'backpack' : 'tote') : 'none',
     scarf: rng.next() < 0.3,
     phone: !elder && rng.next() < 0.3,
+    vest: false,
   };
 }
+
+/** The two people the player must tell apart at a glance: nobody in the crowd wears these colours. */
+export const PLAYER_LOOK: Appearance = {
+  height: 1.76, girth: 1, skin: 0xd6a583, top: 0xf0801e, legs: 0x35507c, shoes: 0xe8e8e4, hair: 0x241a14, accent: 0x18324a,
+  outfit: 'puffer', hairstyle: 'short', headwear: 'none', bag: 'backpack', scarf: false, phone: false, vest: false,
+};
+export const INSPECTOR_LOOK: Appearance = {
+  height: 1.92, girth: 1.14, skin: 0xe2b697, top: 0x18233f, legs: 0x141a2a, shoes: 0x1c1c1f, hair: 0x17120f, accent: 0xc4202c,
+  outfit: 'jacket', hairstyle: 'short', headwear: 'cap', bag: 'none', scarf: false, phone: false, vest: true,
+};

@@ -6,7 +6,6 @@ const T = CONFIG.train;
 
 export const EDGE_X = L.platformHalfWidth;
 export const THRESHOLD_X = EDGE_X + T.threshold;
-export const BOARDED_X = EDGE_X + T.boardedDepth;
 export const INNER_X = EDGE_X + T.wallInner;
 export const FAR_X = EDGE_X + T.farWall;
 export const DOOR_COUNT = T.cars * T.doorsPerCar;

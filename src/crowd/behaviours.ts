@@ -16,7 +16,6 @@ export interface Behaviour {
   update(p: Passenger, ctx: CrowdContext, dt: number): void;
 }
 
-const LANE = 3;
 const END = CONFIG.layout.platformHalfLength;
 
 /** Waits by a door and boards as soon as it opens. Tries another door if theirs is full. */
@@ -72,16 +71,9 @@ export const latecomer: Behaviour = {
   },
 };
 
-/** Drifts along the platform, pausing now and then. */
-export const wanderer: Behaviour = {
-  update(p, ctx, dt) {
-    if (p.distanceTo(p.goalX, p.goalZ) > 0.4) {
-      p.delay = ctx.rng.range(1, 5);
-      return;
-    }
-    p.delay -= dt;
-    if (p.delay <= 0) {
-      p.goTo(ctx.rng.range(-LANE, LANE), ctx.rng.range(-END + 6, END - 6), p.maxSpeed * 0.75);
-    }
+/** Not taking this train: stands in one place, and returns to it when pushed away. */
+export const bystander: Behaviour = {
+  update(p) {
+    p.goTo(p.homeX, p.homeZ);
   },
 };

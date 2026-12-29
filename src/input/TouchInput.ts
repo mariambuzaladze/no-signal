@@ -5,8 +5,7 @@ export interface TouchElements {
   layer: HTMLElement;
   stick: HTMLElement;
   knob: HTMLElement;
-  shove: HTMLElement;
-  interact: HTMLElement;
+  action: HTMLElement;
 }
 
 /** Joystick, swipe look and buttons. Each finger is followed by its own pointer id. */
@@ -34,17 +33,15 @@ export class TouchInput {
   release(): void {
     this.stickId = this.lookId = null;
     this.setStick(0, 0);
-    this.el.shove.classList.remove('down');
+    this.el.action.classList.remove('down');
   }
 
   private down = (e: PointerEvent): void => {
     e.preventDefault();
     const target = e.target as Element;
-    if (this.el.shove.contains(target)) {
-      this.controls.pressShove();
-      this.el.shove.classList.add('down');
-    } else if (this.el.interact.contains(target)) {
-      this.controls.pressInteract();
+    if (this.el.action.contains(target)) {
+      this.controls.pressAction();
+      this.el.action.classList.add('down');
     } else if (this.stickId === null && this.inStickZone(e)) {
       this.stickId = e.pointerId;
       this.track(e);
@@ -74,7 +71,7 @@ export class TouchInput {
       this.setStick(0, 0);
     }
     if (e.pointerId === this.lookId) this.lookId = null;
-    this.el.shove.classList.remove('down');
+    this.el.action.classList.remove('down');
   };
 
   /** A generous area around the drawn stick, so thumbs need not land exactly on it. */

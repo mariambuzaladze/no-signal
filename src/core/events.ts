@@ -4,10 +4,16 @@ import type { Outcome } from '../journey/Journey';
 /** Facts the simulation reports. Audio, UI and camera react; the simulation never calls them. */
 export type SimEvent =
   | { type: 'phase'; phase: PhaseName }
-  | { type: 'shove'; hits: number }
-  | { type: 'shoveDenied' }
+  | { type: 'chaseStart' }
+  | { type: 'barge'; hits: number }
+  | { type: 'vault' }
+  | { type: 'grab' }
+  | { type: 'slip' }
+  | { type: 'caught' }
+  | { type: 'escape' }
+  | { type: 'denied' }
   | { type: 'footstep'; sprint: boolean }
-  | { type: 'bark'; agent: number; kind: 'shoved' | 'excused' }
+  | { type: 'bark'; agent: number }
   | { type: 'outcome'; outcome: Outcome };
 
 export class EventQueue {

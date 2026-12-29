@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
+import { damp } from '../core/math';
 import { PartBuilder } from '../world/geometry';
 import { DOOR_COUNT, DOOR_Z, EDGE_X, FAR_X, INNER_X, TRAIN_HALF } from '../world/layout';
 import { sign, softSpot } from '../world/textures';
@@ -20,6 +21,7 @@ const WHITE = 0xe3e3df;
 const RED = 0xb4242c;
 const TRIM = 0x1b1c1f;
 const LINING = 0xd6d4cd;
+const UNCUT = 3.2;
 const CAR_NUMBERS = ['0147', '0312', '0148'];
 
 /** Three metro cars. Static parts are merged; only the door leaves move on their own. */
@@ -29,8 +31,12 @@ export class TrainView {
   private readonly leafGlass: THREE.InstancedMesh;
   private readonly m = new THREE.Matrix4();
   private lastOpen = -1;
+  /** Hides everything above it, so the third-person camera can look into the cars. */
+  private readonly cut = new THREE.Plane(new THREE.Vector3(0, -1, 0), UNCUT);
+  private readonly signal = new THREE.MeshBasicMaterial({ toneMapped: false, fog: false });
 
-  constructor() {
+  /** `doors`: the ones in use. The rest stay shut and carry no signal lamps. */
+  constructor(doorsInUse: readonly number[] = DOOR_Z.map((_, i) => i)) {
     const body = new PartBuilder();
     const inside = new PartBuilder();
     const glass = new PartBuilder();
@@ -141,21 +147,24 @@ export class TrainView {
 
     this.cab(body, light);
 
+    const clippingPlanes = [this.cut];
     const lambert = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const shell = new THREE.MeshLambertMaterial({ vertexColors: true, clippingPlanes });
     // The saloon has its own lamps, so it stays bright against the darker platform.
-    const saloon = new THREE.MeshBasicMaterial({ vertexColors: true, color: 0xf4e9d8 });
+    const saloon = new THREE.MeshBasicMaterial({ vertexColors: true, color: 0xf4e9d8, clippingPlanes });
+    const panesMat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.2, depthWrite: false, clippingPlanes });
     const glassMat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.2, depthWrite: false });
     this.group.add(
-      new THREE.Mesh(body.build(), lambert),
+      new THREE.Mesh(body.build(), shell),
       new THREE.Mesh(inside.build(), saloon),
-      new THREE.Mesh(light.build(), new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, toneMapped: false })),
+      new THREE.Mesh(light.build(), new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, toneMapped: false, clippingPlanes })),
     );
-    const panes = new THREE.Mesh(glass.build(), glassMat);
+    const panes = new THREE.Mesh(glass.build(), panesMat);
     panes.renderOrder = 3;
     this.group.add(panes);
 
     for (const { map, z } of numbers) {
-      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.165), new THREE.MeshBasicMaterial({ map, alphaTest: 0.4 }));
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.165), new THREE.MeshBasicMaterial({ map, alphaTest: 0.4, clippingPlanes }));
       plate.position.set(OUT - 0.022, 1.98, z);
       plate.rotation.y = -Math.PI / 2;
       this.group.add(plate);
@@ -187,6 +196,26 @@ export class TrainView {
     this.leafGlass.renderOrder = 3;
     for (const mesh of [this.leaves, this.leafGlass]) mesh.frustumCulled = false;
     this.group.add(this.leaves, this.leafGlass);
+
+    // Over and under each door: green when open, flashing before they shut, red when shut.
+    const signals = new PartBuilder();
+    for (const z of doorsInUse.map((i) => DOOR_Z[i]!)) {
+      signals.box(OUT - 0.02, DOOR_H + 0.07, z, 0.06, DOOR_H + 0.17, 0.7, 0xffffff);
+      signals.box(OUT - 0.16, 0.008, z, 0.12, 0.02, T.doorWidth, 0xffffff);
+    }
+    this.group.add(new THREE.Mesh(signals.build(), this.signal));
+  }
+
+  private showSignal(train: Train): void {
+    const flashing = train.phase === 'closingWarning' || (train.phase === 'doorsClosing' && !train.sealed);
+    if (flashing) this.signal.color.set(Math.floor(train.phaseTime * 5) % 2 ? 0x3a2205 : 0xffa51e);
+    else this.signal.color.set(train.passable ? 0x35e07c : 0xd3262c);
+  }
+
+  /** `open`: cut the cars open at waist height. Eased, so it reads as a cutaway and not a glitch. */
+  setCutaway(open: boolean, dt: number): void {
+    const to = open ? CONFIG.camera.third.cutaway : UNCUT;
+    this.cut.constant += (to - this.cut.constant) * damp(9, dt);
   }
 
   /** White shells, red seats, dark red poles and a central lamp strip, as in the refurbished cars. */
@@ -250,15 +279,17 @@ export class TrainView {
   update(train: Train, offset: number): void {
     this.group.position.z = offset;
     this.group.visible = Math.abs(offset) < 148;
+    this.showSignal(train);
     if (train.openness === this.lastOpen) return;
     this.lastOpen = train.openness;
     // Ease the leaves; the simulation uses the raw openness.
     const open = train.openness;
     const slide = open * open * (3 - 2 * open) * (HALF_DOOR - 0.04);
     for (let i = 0; i < DOOR_COUNT; i++) {
+      const moved = train.opens(i) ? slide : 0;
       for (const s of [0, 1]) {
         const dir = s === 0 ? -1 : 1;
-        this.m.makeTranslation(OUT + 0.07, 0, DOOR_Z[i]! + dir * (HALF_DOOR / 2 + slide));
+        this.m.makeTranslation(OUT + 0.07, 0, DOOR_Z[i]! + dir * (HALF_DOOR / 2 + moved));
         this.leaves.setMatrixAt(i * 2 + s, this.m);
         this.leafGlass.setMatrixAt(i * 2 + s, this.m);
       }

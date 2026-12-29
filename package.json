@@ -8,7 +8,7 @@
     "dev:lan": "vite --host",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "balance": "sh scripts/balance.sh",
+    "balance": "vitest run --config vitest.balance.config.ts --disable-console-intercept --reporter=dot",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },

@@ -4,7 +4,37 @@ import { PartBuilder } from '../world/geometry';
 import { floorY, THRESHOLD_X } from '../world/layout';
 import { softSpot } from '../world/textures';
 import type { Appearance } from './archetypes';
-import type { Passenger } from './Passenger';
+
+/** Anyone who can be drawn. Passengers fit as they are; runners through RunnerFigure. */
+export interface Figure {
+  readonly id: number;
+  readonly look: Appearance;
+  readonly active: boolean;
+  readonly x: number;
+  readonly z: number;
+  readonly prevX: number;
+  readonly prevZ: number;
+  readonly heading: number;
+  readonly stride: number;
+  readonly pace: number;
+  readonly stagger: number;
+  readonly staggerX: number;
+  readonly staggerZ: number;
+  readonly pose?: Pose;
+}
+export interface Pose {
+  /** Metres off the floor. */
+  lift: number;
+  /** Radians, forward. */
+  lean: number;
+  /** 0..1, both arms held out in front. */
+  reach: number;
+  /** 0..1, knees drawn up. */
+  tuck: number;
+  /** Head turned and tipped by hand, radians. Given: no idle glances or shifting of weight. */
+  head?: { yaw: number; pitch: number; tilt: number };
+}
+const RELAXED: Pose = { lift: 0, lean: 0, reach: 0, tuck: 0 };
 
 /** Room for growth; instanced buffers are allocated once and reused by every run. */
 const MAX = 128;
@@ -56,6 +86,7 @@ export class CrowdView {
   private readonly rot = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
   private readonly qLean = new THREE.Quaternion();
+  private readonly qPitch = new THREE.Quaternion();
   private readonly axis = new THREE.Vector3();
   private readonly pos = new THREE.Vector3();
   private readonly scale = new THREE.Vector3();
@@ -228,6 +259,23 @@ export class CrowdView {
         .build(),
       ['head'], (a) => a.accent, covered,
     );
+    // The inspector's peaked cap and waistcoat.
+    add(
+      new PartBuilder()
+        .add(cap(0.113, 1.35, -0.18, 1.0), W)
+        .add(ball(0.15, 0, 1.775 - N, -0.004, 0.96, 0.34, 1.0, 16, 7), W)
+        .add(lathe([[0.108, 1.7 - N], [0.114, 1.705 - N], [0.114, 1.735 - N], [0.108, 1.74 - N]], 0.93, 1.04, 18), 0x222222)
+        .add(ball(0.08, 0, 1.7 - N, 0.1, 1.05, 0.14, 0.85, 12, 5), 0x181818)
+        .build(),
+      ['head'], (a) => a.accent, (a) => a.headwear === 'cap',
+    );
+    add(
+      new PartBuilder()
+        .add(lathe([[0.15, 0.92], [0.154, 0.95], [0.153, 1.05], [0.168, 1.2], [0.171, 1.33], [0.135, 1.42]], 1.24, 0.84, 14), W)
+        .add(lathe([[0.158, 1.04], [0.166, 1.05], [0.17, 1.1], [0.16, 1.11]], 1.245, 0.845, 14), 0x9a9a9a)
+        .build(),
+      ['body'], () => 0xd8f01c, (a) => a.vest,
+    );
     // Accessories.
     add(
       new PartBuilder()
@@ -276,8 +324,11 @@ export class CrowdView {
     this.group.add(this.shadow);
   }
 
+  /** Called with every head as it is placed, for things that belong on faces. */
+  onHead: ((index: number, head: THREE.Matrix4) => void) | null = null;
+
   /** Assign instances and clothing colours for a new run. Allocates no GPU objects. */
-  assign(list: readonly Passenger[]): void {
+  assign(list: readonly Figure[]): void {
     const color = new THREE.Color();
     const n = Math.min(list.length, MAX);
     this.index = this.parts.map((part) => {
@@ -298,12 +349,12 @@ export class CrowdView {
   }
 
   /** Interpolated world position of a passenger; those aboard move with the train. */
-  static place(p: Passenger, alpha: number, trainOffset: number, out: THREE.Vector3): THREE.Vector3 {
+  static place(p: Figure, alpha: number, trainOffset: number, out: THREE.Vector3): THREE.Vector3 {
     const z = lerp(p.prevZ, p.z, alpha);
     return out.set(lerp(p.prevX, p.x, alpha), floorY(z), p.x >= THRESHOLD_X ? z + trainOffset : z);
   }
 
-  update(list: readonly Passenger[], alpha: number, trainOffset: number, time: number): void {
+  update(list: readonly Figure[], alpha: number, trainOffset: number, time: number): void {
     const n = Math.min(list.length, MAX);
     const { base, tmp, rot, slotM } = this;
     for (let i = 0; i < n; i++) {
@@ -313,17 +364,20 @@ export class CrowdView {
 
       const run = clamp(p.pace / 1.4, 0, 1.15);
       const phase = (p.stride / (p.look.height * 0.8)) * Math.PI + p.id;
-      const stride = Math.sin(phase) * 0.5 * run;
+      const { lift, lean, reach, tuck, head } = p.pose ?? RELAXED;
+      // Longer steps at a sprint.
+      const stride = Math.sin(phase) * (0.5 + 0.3 * clamp((p.pace - 2.2) / 2, 0, 1)) * run * (1 - tuck);
       const off = clamp(p.stagger * 2.2, 0, 1);
       const still = 1 - Math.min(1, run * 1.6);
       const breath = Math.sin(time * 1.5 + p.id * 1.7);
-      const shift = Math.sin(time * 0.37 + p.id * 2.3) * still;
+      const shift = p.pose?.head ? 0 : Math.sin(time * 0.37 + p.id * 2.3) * still;
 
       // Lean along the push when staggered; shift weight at rest.
-      this.pos.y += Math.abs(Math.cos(phase)) * 0.022 * run - 0.012 * run;
+      this.pos.y += Math.abs(Math.cos(phase)) * 0.022 * run - 0.012 * run + lift;
       this.axis.set(p.staggerZ, 0, -p.staggerX);
       this.qLean.setFromAxisAngle(this.axis, off * 0.36);
       this.q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, p.heading + shift * 0.09);
+      this.q.multiply(this.qPitch.setFromAxisAngle(RIGHT, lean));
       this.qLean.multiply(this.q);
       this.scale.set(size * p.look.girth, size, size * p.look.girth);
       base.compose(this.pos, this.qLean, this.scale);
@@ -337,21 +391,23 @@ export class CrowdView {
       // Knees bend on the forward swing of each leg.
       const bendL = Math.max(0, Math.cos(phase)) * 0.85 * run;
       const bendR = Math.max(0, -Math.cos(phase)) * 0.85 * run;
-      joint('thighL', 'body', 0.088, HIP, -stride - off * 0.35 - bendL * 0.25, 0.02 + shift * 0.02);
-      joint('thighR', 'body', -0.088, HIP, stride + off * 0.25 - bendR * 0.25, -0.02 + shift * 0.02);
-      joint('shinL', 'thighL', 0, -THIGH, 0.04 + bendL + off * 0.3);
-      joint('shinR', 'thighR', 0, -THIGH, 0.04 + bendR + off * 0.2);
+      joint('thighL', 'body', 0.088, HIP, -stride - off * 0.35 - bendL * 0.25 - tuck * 1.35, 0.02 + shift * 0.02);
+      joint('thighR', 'body', -0.088, HIP, stride + off * 0.25 - bendR * 0.25 - tuck * 0.9, -0.02 + shift * 0.02);
+      joint('shinL', 'thighL', 0, -THIGH, 0.04 + bendL + off * 0.3 + tuck * 1.5);
+      joint('shinR', 'thighR', 0, -THIGH, 0.04 + bendR + off * 0.2 + tuck * 1.2);
 
       // Arms: counter-swing, phone in hand, or thrown up when shoved.
       const flail = off * (1.2 + Math.sin(time * 19 + p.id) * 0.3);
       const texting = p.look.phone ? still * (1 - off) : 0;
-      joint('armL', 'body', 0.215, SHOULDER, stride * 0.75 - flail + breath * 0.012, 0.13 + off * 0.45);
-      joint('armR', 'body', -0.215, SHOULDER, -stride * 0.75 - flail * 0.85 - texting * 0.42 - breath * 0.012, -0.13 - off * 0.45 + texting * 0.1);
+      joint('armL', 'body', 0.215, SHOULDER, stride * 0.75 * (1 - reach) - flail - reach * 1.35 + breath * 0.012, 0.13 + off * 0.45);
+      joint('armR', 'body', -0.215, SHOULDER, -stride * 0.75 * (1 - reach) - reach * 1.35 - flail * 0.85 - texting * 0.42 - breath * 0.012, -0.13 - off * 0.45 + texting * 0.1);
       joint('foreL', 'armL', 0, -UPPER_ARM, -0.22 - run * 0.35 - off * 0.8);
       joint('foreR', 'armR', 0, -UPPER_ARM, -0.22 - run * 0.35 - off * 0.8 - texting * 1.55, texting * 0.45);
       // Look around now and then; phone users look down.
       const glance = Math.sin(time * 0.6 + p.id * 3.1) * Math.sin(time * 0.23 + p.id);
-      joint('head', 'body', 0, NECK, texting * 0.42 + 0.03 - off * 0.2, 0, glance * 0.7 * still * (1 - texting * 0.8));
+      if (head) joint('head', 'body', 0, NECK, head.pitch, head.tilt, head.yaw);
+      else joint('head', 'body', 0, NECK, texting * 0.42 + 0.03 - off * 0.2, 0, glance * 0.7 * still * (1 - texting * 0.8));
+      this.onHead?.(i, slotM.head);
 
       for (let k = 0; k < this.parts.length; k++) {
         const at = this.index[k]![i]!;
@@ -369,3 +425,4 @@ export class CrowdView {
 }
 
 const euler = new THREE.Euler();
+const RIGHT = new THREE.Vector3(1, 0, 0);

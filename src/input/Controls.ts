@@ -6,8 +6,7 @@ export class Controls {
   sprint = false;
   private lookX = 0;
   private lookY = 0;
-  private shoveQueued = false;
-  private interactQueued = false;
+  private actionQueued = false;
 
   /** Radians. */
   addLook(yaw: number, pitch: number): void {
@@ -19,24 +18,17 @@ export class Controls {
     this.lookX = this.lookY = 0;
     return out;
   }
-  pressShove(): void {
-    this.shoveQueued = true;
+  /** The one contextual button: vault, barge or break free. */
+  pressAction(): void {
+    this.actionQueued = true;
   }
-  pressInteract(): void {
-    this.interactQueued = true;
-  }
-  takeShove(): boolean {
-    const v = this.shoveQueued;
-    this.shoveQueued = false;
-    return v;
-  }
-  takeInteract(): boolean {
-    const v = this.interactQueued;
-    this.interactQueued = false;
+  takeAction(): boolean {
+    const v = this.actionQueued;
+    this.actionQueued = false;
     return v;
   }
   clear(): void {
     this.moveX = this.moveY = this.lookX = this.lookY = 0;
-    this.sprint = this.shoveQueued = this.interactQueued = false;
+    this.sprint = this.actionQueued = false;
   }
 }

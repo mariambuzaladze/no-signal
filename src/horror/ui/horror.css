@@ -1,0 +1,37 @@
+.horror { --line: #7d1f22; }
+.horror .goal { position: absolute; left: 26px; top: 24px; font-size: 14px; font-weight: 500; opacity: .5; }
+.horror .dot { position: absolute; left: 50%; top: 50%; width: 3px; height: 3px; margin: -1.5px; border-radius: 50%; background: rgb(239 233 220 / .5); }
+.horror .dot.aim { opacity: 0; }
+.horror .caption { position: absolute; left: 50%; bottom: 15%; transform: translateX(-50%); max-width: 70vw; text-align: center; text-wrap: balance;
+  font-size: 17px; line-height: 1.45; padding: 5px 12px; background: rgb(0 0 0 / .55); opacity: 0; transition: opacity .4s; }
+.horror .caption.on { opacity: .92; }
+.horror .use { position: absolute; left: 50%; top: calc(50% + 46px); transform: translateX(-50%); display: flex; align-items: center; gap: 8px; white-space: nowrap;
+  font-size: 15px; opacity: 0; transition: opacity .12s; padding: 5px 10px 9px 6px; background: rgb(0 0 0 / .5); }
+.horror .use.on { opacity: 1; }
+.horror .use.locked { color: rgb(239 233 220 / .55); }
+.horror .use.locked kbd { display: none; }
+.horror .use > i { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; opacity: 0; background: rgb(239 233 220 / .18); }
+.horror .use.busy > i { opacity: 1; }
+.horror .use b { display: block; height: 100%; background: var(--paper); transform: scaleX(0); transform-origin: left; }
+.horror .tear { position: absolute; left: 50%; top: 60%; transform: translateX(-50%); font-size: 26px; font-weight: 700; display: none; align-items: center; gap: 12px; }
+.horror .tear.on { display: flex; animation: pulse .14s infinite alternate; }
+.horror .tear kbd { font-size: 24px; padding: 12px 22px; background: var(--paper); color: #111; }
+.horror .kit { position: absolute; right: 26px; bottom: 22px; display: flex; gap: 20px; align-items: center; font-size: 13px; opacity: .62; }
+.horror .kit b { font-weight: 400; letter-spacing: 2px; margin-left: 4px; }
+.horror .kit s { text-decoration: none; opacity: .25; }
+.horror .torch { display: flex; align-items: center; gap: 4px; }
+.horror .torch i { width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--paper); }
+.horror .torch.on i { background: #ffe9b8; box-shadow: 0 0 8px #ffe9b8; }
+/* Both hands on the lever: little else to be seen. */
+.horror .tunnel { position: absolute; inset: 0; opacity: 0; transition: opacity .5s; background: radial-gradient(ellipse at center, transparent 18%, rgb(0 0 0 / .9) 62%); }
+.horror .tunnel.on { opacity: 1; }
+.horror .menu { background: linear-gradient(90deg, rgb(4 5 6 / .95), rgb(4 5 6 / .8)); border-right: 0; width: min(470px, 100%); }
+.horror .panel.paused { background: rgb(4 5 6 / .85); }
+.horror .result { background: rgb(6 7 8 / .92); }
+.horror .links { display: flex; gap: 22px; }
+.horror .small { font-size: 14px; opacity: .7; }
+.horror .keys div { grid-template-columns: 172px 1fr; }
+.horror .desktop-only { display: none; }
+@media (hover: none) { .horror .desktop-only { display: inline; } }
+@media (prefers-reduced-motion: reduce) { .horror .tear.on { animation: none; } }
+@media (max-height: 700px) { .horror .menu { justify-content: flex-start; } .horror .keys { gap: 4px; } }

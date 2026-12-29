@@ -30,6 +30,7 @@ export class StationView {
   readonly floor: PolishedFloor;
   private readonly clock = new LedClock();
   private readonly access: Access;
+  private readonly hanging: { x: number; z: number; half: number; group: THREE.Group }[] = [];
 
   constructor(fog: THREE.Fog) {
     const stone = platformFloor();
@@ -190,13 +191,6 @@ export class StationView {
     b.box(-0.9, 0, HALF - 0.04, 1.1, 2.15, 0.08, 0x5b6167);
     b.box(-0.45, 1.0, HALF - 0.1, 0.05, 1.16, 0.06, 0xc8ccd0);
     b.box(1.4, 0.7, HALF - 0.12, 0.62, 1.55, 0.24, 0xa8262d);
-    // Hanger rods for signs and clocks.
-    for (const z of [-20.8, 4.8, 24]) for (const x of [-0.95, 0.95]) b.box(x, 3.5, z, 0.025, vaultY(x), 0.025, 0x3a3d41);
-    for (const z of [-26, 12.8]) for (const s of [-1, 1]) for (const d of [-0.8, 0.8]) {
-      b.box(s * 3.7 + d, 3.3, z, 0.025, vaultY(s * 3.7 + d), 0.025, 0x3a3d41);
-    }
-    for (const z of [-26, 12.8]) for (const s of [-1, 1]) b.box(s * 3.7, 2.96, z, 2.16, 3.34, 0.1, 0x17181a);
-    for (const z of [-20.8, 4.8, 24]) b.box(0, 3.06, z, 2.74, 3.54, 0.07, 0x1d1f22);
     this.add(b.build(), new THREE.MeshLambertMaterial({ vertexColors: true }));
 
     const lamps = new PartBuilder();
@@ -219,24 +213,52 @@ export class StationView {
     for (const z of [-19.2, 6.4]) for (const x of [-OUT + 0.03, OUT - 0.03]) maps.push([x, 1.3, z, wall(x)]);
     this.panel(lineMap(), 5.4, 0.68, maps);
 
-    const both = (z: number, x = 0, y = 3.3): Place[] => [[x, y, z - 0.055, Math.PI], [x, y, z + 0.055, 0]];
-    this.panel(
-      sign({ w: 1024, h: 176, bg: '#1d1f22', fg: '#f4f5f6', main: 'ვარკეთილი', sub: 'Varketili', mainSize: 78, subSize: 40, band: '#c4242e' }),
-      2.7, 0.464, [-20.8, 4.8, 24].flatMap((z) => both(z)),
-    );
+    this.hangSigns();
     // Exit is behind the player: a green lamp box over the escalators.
     this.panel(
       sign({ w: 768, h: 176, bg: '#0f6b3c', fg: '#ffffff', main: 'გასასვლელი', sub: 'Exit', mainSize: 74, subSize: 42, arrow: 'up' }),
       1.9, 0.435, [[0, 3.55 + 0.75, -HALF + 0.04, 0]],
     );
-    const clocks = new PartBuilder();
-    for (const z of [-26, 12.8]) for (const s of [-1, 1]) for (const [x, y, cz, ry] of both(z, s * 3.7, 3.15)) {
-      const g = new THREE.PlaneGeometry(2.1, 0.328);
-      g.rotateY(ry);
-      g.translate(x, y, cz);
-      clocks.add(g, 0xffffff);
+  }
+
+  /** Name boards and clocks, each separate so the camera can hide the ones in its way. */
+  private hangSigns(): void {
+    const casing = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const both = (z: number, x: number, y: number): Place[] => [[x, y, z - 0.055, Math.PI], [x, y, z + 0.055, 0]];
+    const hang = (x: number, z: number, half: number, box: PartBuilder, face: THREE.Object3D): void => {
+      for (const d of [-half + 0.4, half - 0.4]) box.box(x + d, 3.4, z, 0.025, vaultY(x + d), 0.025, 0x3a3d41);
+      const group = new THREE.Group();
+      group.add(new THREE.Mesh(box.build(), casing), face);
+      this.group.add(group);
+      this.hanging.push({ x, z, half, group });
+    };
+    const name = sign({ w: 1024, h: 176, bg: '#1d1f22', fg: '#f4f5f6', main: 'ვარკეთილი', sub: 'Varketili', mainSize: 78, subSize: 40, band: '#c4242e' });
+    for (const z of [-20.8, 4.8, 24]) {
+      hang(0, z, 1.37, new PartBuilder().box(0, 3.06, z, 2.74, 3.54, 0.07, 0x1d1f22), panelMesh(name, 2.7, 0.464, both(z, 0, 3.3)));
     }
-    this.group.add(this.clock.mesh(clocks.build()));
+    for (const z of [-26, 12.8]) for (const s of [-1, 1]) {
+      const faces = new PartBuilder();
+      for (const [x, y, cz, ry] of both(z, s * 3.7, 3.15)) {
+        const g = new THREE.PlaneGeometry(2.1, 0.328);
+        g.rotateY(ry);
+        g.translate(x, y, cz);
+        faces.add(g, 0xffffff);
+      }
+      hang(s * 3.7, z, 1.08, new PartBuilder().box(s * 3.7, 2.96, z, 2.16, 3.34, 0.1, 0x17181a), this.clock.mesh(faces.build()));
+    }
+  }
+
+  /** Hide hanging signs between a raised camera and what it looks at. Null shows them all. */
+  clearView(camera: THREE.Vector3 | null, target: THREE.Vector3): void {
+    for (const h of this.hanging) {
+      if (!camera) {
+        h.group.visible = true;
+        continue;
+      }
+      const alongZ = h.z > Math.min(camera.z, target.z) - 1.5 && h.z < Math.max(camera.z, target.z) + 1;
+      const alongX = h.x + h.half > Math.min(camera.x, target.x) - 1 && h.x - h.half < Math.max(camera.x, target.x) + 1;
+      h.group.visible = !(alongZ && alongX);
+    }
   }
 
   private panel(map: THREE.Texture, w: number, h: number, places: Place[], cutout = false): void {
